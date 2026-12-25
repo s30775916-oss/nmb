@@ -30,14 +30,14 @@ export async function run(request: string): Promise<string> {
   const inbound: typeof data.transactions = [];
   const outbound: typeof data.transactions = [];
   for (const tx of data.transactions) {
-    if (tx.to.toLowerCase() === wallet.toLowerCase()) {
+    if (tx.to?.toLowerCase() === wallet.toLowerCase()) {
       inbound.push(tx);
-    } else if (tx.from.toLowerCase() === wallet.toLowerCase()) {
+    } else if (tx.from?.toLowerCase() === wallet.toLowerCase()) {
       outbound.push(tx);
     }
   }
 
-  // 3. Compute USD amounts for each transaction
+  // 3. Compute USD amounts for each transaction (used as evidence)
   const usdAmounts: { tx: typeof data.transactions[0]; amountUsd: number }[] = [];
   for (const tx of data.transactions) {
     const tokenKey = tx.tokenAddress ?? "native";
@@ -51,28 +51,21 @@ export async function run(request: string): Promise<string> {
   }
 
   // 4. Net P&L: sum inbound USD minus outbound USD
-  const inboundUsd = inbound
-    .map(t => {
-      const tokenKey = t.tokenAddress ?? "native";
+  const sumUsd = (list: typeof data.transactions) =>
+    list.reduce((total, tx) => {
+      const tokenKey = tx.tokenAddress ?? "native";
       const price = data.prices[tokenKey]?.[0]?.priceUsd ?? 0;
-      const valueWei = hexToBigInt(t.value);
+      const valueWei = hexToBigInt(tx.value);
       const valueEth = Number(valueWei) / 1e18;
-      return valueEth * price;
-    })
-    .reduce((a, b) => a + b, 0);
-  const outboundUsd = outbound
-    .map(t => {
-      const tokenKey = t.tokenAddress ?? "native";
-      const price = data.prices[tokenKey]?.[0]?.priceUsd ?? 0;
-      const valueWei = hexToBigInt(t.value);
-      const valueEth = Number(valueWei) / 1e18;
-      return valueEth * price;
-    })
-    .reduce((a, b) => a + b, 0);
+      return total + valueEth * price;
+    }, 0);
+
+  const inboundUsd = sumUsd(inbound);
+  const outboundUsd = sumUsd(outbound);
   const netPnl = inboundUsd - outboundUsd;
 
-  // 5. Cumulative return percentage
-  const cumulativeReturnPct = (netPnl / (inboundUsd || 1)) * 100;
+  // 5. Cumulative return percentage (relative to total inbound value)
+  const cumulativeReturnPct = inboundUsd ? (netPnl / inboundUsd) * 100 : 0;
 
   // 6. Count profitable vs losing trades (each inbound is a trade)
   let profitable = 0;
@@ -80,8 +73,8 @@ export async function run(request: string): Promise<string> {
   for (const tx of inbound) {
     const tokenKey = tx.tokenAddress ?? "native";
     const entryPrice = data.prices[tokenKey]?.[0]?.priceUsd ?? 0;
-    const latestPrice = data.prices[tokenKey]?.[0]?.priceUsd ?? 0; // same as entry for demo
-    const ret = (latestPrice - entryPrice) / entryPrice;
+    const latestPrice = data.prices[tokenKey]?.[data.prices[tokenKey].length - 1]?.priceUsd ?? entryPrice;
+    const ret = entryPrice ? (latestPrice - entryPrice) / entryPrice : 0;
     if (ret > 0) profitable++; else losing++;
   }
 
